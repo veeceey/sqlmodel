@@ -93,7 +93,12 @@ def get_model_fields(model: InstanceOrType[BaseModel]) -> dict[str, "FieldInfo"]
 def init_pydantic_private_attrs(new_object: InstanceOrType["SQLModel"]) -> None:
     object.__setattr__(new_object, "__pydantic_fields_set__", set())
     object.__setattr__(new_object, "__pydantic_extra__", None)
-    object.__setattr__(new_object, "__pydantic_private__", None)
+    pydantic_private: dict[str, Any] = {}
+    for name, private_attr in new_object.__private_attributes__.items():
+        default = private_attr.get_default()
+        if default is not Undefined:
+            pydantic_private[name] = default
+    object.__setattr__(new_object, "__pydantic_private__", pydantic_private)
 
 
 def get_annotations(class_dict: dict[str, Any]) -> dict[str, Any]:
@@ -259,9 +264,18 @@ def sqlmodel_table_construct(
     if cls.__pydantic_post_init__:
         self_instance.model_post_init(None)
     elif not cls.__pydantic_root_model__:
-        # Note: if there are any private attributes, cls.__pydantic_post_init__ would exist
-        # Since it doesn't, that means that `__pydantic_private__` should be set to None
-        object.__setattr__(self_instance, "__pydantic_private__", None)
+        # Initialize __pydantic_private__ with defaults from private attributes
+        # rather than setting to None, so that PrivateAttr defaults are accessible
+        pydantic_private: dict[str, Any] = {}
+        for name, private_attr in cls.__private_attributes__.items():
+            default = private_attr.get_default()
+            if default is not Undefined:
+                pydantic_private[name] = default
+        object.__setattr__(
+            self_instance,
+            "__pydantic_private__",
+            pydantic_private if pydantic_private else None,
+        )
     # SQLModel override, set relationships
     # Get and set any relationship objects
     for key in self_instance.__sqlmodel_relationships__:
